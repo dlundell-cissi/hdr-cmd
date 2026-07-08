@@ -3,5 +3,5 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Project Path="hdr-cmd.vcxproj" />
+  <Project Path="hdr-cmd.vcxproj" Id="e8ba0546-7cc7-4f7c-b86a-6116c5ffd01c" />
 </Solution>
