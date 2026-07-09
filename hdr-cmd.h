@@ -32,6 +32,7 @@ struct ActiveDisplay {
 	LUID adapterId;
 	UINT32 targetId;
 	UINT32 sourceId; // Needed to match against the primary display
+	bool isHdrCapable;
 };
 
 // Context passed into the EnumDisplayMonitors callback
@@ -77,10 +78,10 @@ inline std::wstring GetSourceDeviceName(LUID adapterId, UINT32 sourceId)
 }
 
 // Find the index in the displays vector that corresponds to the primary display.
-// Returns -1 if matching fails for any reason.
+// Realistically always succeeds with index >= 0
 inline int GetPrimaryDisplayIndex(const std::vector<ActiveDisplay>& displays)
 {
-	std::wstring primaryName = GetPrimaryMonitorDeviceName();
+	const std::wstring primaryName = GetPrimaryMonitorDeviceName();
 
 	for (size_t i = 0; i < displays.size(); ++i)
 	{
@@ -89,18 +90,37 @@ inline int GetPrimaryDisplayIndex(const std::vector<ActiveDisplay>& displays)
 			return static_cast<int>(i);
 		}
 	}
-	return -1;
+	return -1; // Bug, solar flare, cat
+}
+	// Query if a display is HDR capable (ACM-säkrad via V2-strukturen)
+	inline bool IsDisplayHdrCapable(const ActiveDisplay& display)
+{
+	DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 colorInfo = {};
+	colorInfo.header.type = static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2);
+	colorInfo.header.size = sizeof(colorInfo);
+	colorInfo.header.adapterId = display.adapterId;
+	colorInfo.header.id = display.targetId;
+
+	if (DisplayConfigGetDeviceInfo(&colorInfo.header) == ERROR_SUCCESS)
+	{
+		// Vi struntar i advancedColorSupported och går direkt på källan:
+		// Har skärmen faktiskt hårdvarustöd för High Dynamic Range?
+		return colorInfo.highDynamicRangeSupported == 1;
+	}
+
+	return false;
 }
 
 // Like EnumDisplayDevices (\\.\DISPLAY1, \\.\DISPLAY2 etc.)
 inline bool CompareDisplaysByGdiName(const ActiveDisplay& a, const ActiveDisplay& b)
 {
-	std::wstring nameA = GetSourceDeviceName(a.adapterId, a.sourceId);
-	std::wstring nameB = GetSourceDeviceName(b.adapterId, b.sourceId);
+	const std::wstring nameA = GetSourceDeviceName(a.adapterId, a.sourceId);
+	const std::wstring nameB = GetSourceDeviceName(b.adapterId, b.sourceId);
 	return nameA < nameB;
 }
 
 // Get all active display paths
+//  Realistically always succeeds with vector size > 0
 inline std::vector<ActiveDisplay> GetActiveDisplays()
 {
 	std::vector<ActiveDisplay> result;
@@ -119,10 +139,14 @@ inline std::vector<ActiveDisplay> GetActiveDisplays()
 				// Check that the path is active and valid
 				if (paths[i].targetInfo.id != 0xFFFFFFFF)
 				{
-					result.push_back({ paths[i].targetInfo.adapterId, paths[i].targetInfo.id, paths[i].sourceInfo.id });
+					result.push_back({ paths[i].targetInfo.adapterId, paths[i].targetInfo.id, paths[i].sourceInfo.id, false });
 				}
 			}
 			std::sort(result.begin(), result.end(), CompareDisplaysByGdiName);
+			
+			// Populate HDR capability for each display
+			for (auto& display : result)
+				display.isHdrCapable = IsDisplayHdrCapable(display);
 		}
 	}
 

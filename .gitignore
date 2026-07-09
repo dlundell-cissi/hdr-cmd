@@ -32,6 +32,12 @@ bld/
 [Oo]ut/
 [Ll]og/
 [Ll]ogs/
+[Bb]uild/
+cmake-build-release/
+cmake-build-debug/
+
+.xmake/
+
 
 # Visual Studio 2015/2017 cache/options directory
 .vs/

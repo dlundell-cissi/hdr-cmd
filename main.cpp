@@ -2,16 +2,36 @@
 
 #include <iostream>
 
-// cl /EHsc /utf-8 main.cpp /Fe:hdr-cmd.exe
+// To compile
+// > winget install -e --id Microsoft.VisualStudio.BuildTools
+// > msbuild -maxCpuCount -noLogo /p:Configuration=Release
+// or
+// > cl /EHsc /utf-8 main.cpp /link /out:hdr-cmd.exe
+//
+// Just for fun
+// > winget install -e --id Xmake-io.Xmake
+// > xmake f -m minsizerel -a x64
+// > xmake
+//
+// Crime against humanity
+// >winget install -e --id Kitware.CMake
+// > cmake -B build -A x64
+// > cmake --build build --config MinSizeRel --parallel
+//
+// Alternative
+// > winget install -e --id BrechtSanders.WinLibs.MCF.UCRT
+// > g++ main.cpp -o hdr-cmd.exe -static-libstdc++ -static-libgcc -static
+
+
 
 // Is OS Windows 10 1803 (build 17134) or later?
 bool IsWindows10RS3OrLater()
 {
-	HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll");
+	const HMODULE hNtdll = GetModuleHandleW(L"ntdll.dll");
 	if (!hNtdll) return false;
 
 	using RtlGetVersionFn = HRESULT(__stdcall*)(PRTL_OSVERSIONINFOEXW);
-	auto pfn = reinterpret_cast<RtlGetVersionFn>(
+	const auto pfn = reinterpret_cast<RtlGetVersionFn>(
 		GetProcAddress(hNtdll, "RtlGetVersion"));
 	if (!pfn) return false;
 
@@ -20,42 +40,89 @@ bool IsWindows10RS3OrLater()
 	return (pfn(&vi) == 0) && (vi.dwBuildNumber >= 17134);
 }
 
+// Get the executable filename via GetModuleFileNameW
+std::wstring GetCurrentExeName()
+{
+	wchar_t path[MAX_PATH];
+	if (GetModuleFileNameW(nullptr, path, ARRAYSIZE(path)) == 0)
+		return L"";
+
+	const std::wstring wname(path);
+	const size_t lastSlash = wname.find_last_of(L"\\\\/");
+	const std::wstring wfilename = (lastSlash == std::wstring::npos) ? wname : wname.substr(lastSlash + 1);
+	return wfilename;
+}
+
+bool ToggleHDR(const cissikatt::ActiveDisplay& display)
+{
+	return cissikatt::SetHDR(display, !cissikatt::GetHDRStatus(display));
+}
+
 
 struct AppContext {
-	std::wstring exeName;
-	std::vector<cissikatt::ActiveDisplay> displays;
-	int primaryIdx;
+	const std::wstring exeName;
+	const std::vector<cissikatt::ActiveDisplay> displays;
+	const int primaryIdx;
 
 	AppContext()
+			: exeName(GetCurrentExeName()),
+			  displays(cissikatt::GetActiveDisplays()),
+			  primaryIdx(cissikatt::GetPrimaryDisplayIndex(displays))
 	{
-		exeName = GetCurrentExeName();
-
-		displays = cissikatt::GetActiveDisplays();
-		if (displays.empty())
-		{
-			std::wcout << L"Error: No displays found. How are you even reading this?\n";
-			std::exit(EXIT_FAILURE);
-		}
-
-		primaryIdx = cissikatt::GetPrimaryDisplayIndex(displays);
-		if (primaryIdx < 0)
-		{
-			std::wcout << L"Error: No primary display found. Curious.\n";
-			std::exit(EXIT_FAILURE);
-		}
 	}
 
+
+	// Print available displays
 	void PrintDisplays() const
 	{
+		const HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+		if (hOut != INVALID_HANDLE_VALUE)
+		{
+			DWORD dwMode = 0;
+			if (GetConsoleMode(hOut, &dwMode))
+			{
+				dwMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+				SetConsoleMode(hOut, dwMode);
+			}
+		}
+
+		// ANSI colors
+		const std::wstring RESET   = L"\033[0m";
+		const std::wstring GREEN   = L"\033[32m";  // fg: primary display
+		const std::wstring RED_BG  = L"\033[41m";  // bg: HDR not supported
+
 		for (size_t i = 0; i < displays.size(); ++i)
 		{
-			bool isActive = cissikatt::GetHDRStatus(displays.at(i));
-			std::wstring displayName = cissikatt::GetDisplayName(displays.at(i));
-			bool isPrimary = (static_cast<int>(i) == primaryIdx);
+			const auto& display = displays.at(i);
+			const bool hdrActive = cissikatt::GetHDRStatus(display);
+			const bool isPrimary = (static_cast<int>(i) == primaryIdx);
 
-			std::wcout << L"[" << i + 1 << L"] " << displayName
-				<< (isActive ? L" HDR: 1" : L" HDR: 0")
-				<< (isPrimary ? L" (Primary)" : L"") << L"\n";
+			// fg and bg are independent, so they stack:
+			// non-HDR-capable -> red bg, primary -> green fg, both -> green fg on red bg.
+			if (!display.isHdrCapable)
+				std::wcout << RED_BG;
+			if (isPrimary)
+				std::wcout << GREEN;
+
+			// Number and name
+			std::wcout << L"[" << i + 1 << L"] " << cissikatt::GetDisplayName(display);
+
+			// Not supported or state
+			if (!display.isHdrCapable)
+				std::wcout << L" HDR: Not supported";
+			else
+			{
+				if (hdrActive)
+					std::wcout << L" HDR: 1";
+				else
+					std::wcout << L" HDR: 0";
+			}
+
+			// Add primary
+			if (isPrimary)
+				std::wcout << L" [Primary]";
+
+			std::wcout << RESET << L"\n" ;
 		}
 	}
 
@@ -66,24 +133,6 @@ struct AppContext {
 		else
 			std::wcout << L"\nUsage: " << exeName << L" [Display number: 1-" << displays.size() << L"] [0, 1 or t]\nExample: '" << exeName << L" 1 1'\n";
 		std::wcout << L"\nOperate on primary screen: Rename file to 'hdr-on.exe', 'hdr-off.exe' or 'hdr-toggle.exe'\n";
-	}
-
-	// Get the executable filename via GetModuleFileNameW
-	std::wstring GetCurrentExeName() const
-	{
-		wchar_t path[MAX_PATH];
-		if (GetModuleFileNameW(nullptr, path, ARRAYSIZE(path)) == 0)
-			return L"";
-
-		std::wstring wname(path);
-		size_t lastSlash = wname.find_last_of(L"\\\\/");
-		std::wstring wfilename = (lastSlash == std::wstring::npos) ? wname : wname.substr(lastSlash + 1);
-		return wfilename;
-	}
-
-	bool ToggleHDR(const cissikatt::ActiveDisplay& display) const
-	{
-		return cissikatt::SetHDR(display, !cissikatt::GetHDRStatus(display));
 	}
 
 	[[noreturn]] void ExitDisplay() const
@@ -120,7 +169,7 @@ int main(int argc, char* argv[])
 		return EXIT_FAILURE;
 	}
 
-	AppContext ctx;
+	const AppContext ctx;
 
 	////////////////////////////////////////////////////////////////////////////
 	//
@@ -142,7 +191,7 @@ int main(int argc, char* argv[])
 	}
 	else if (ctx.exeName.rfind(L"hdr-toggle", 0) == 0)
 	{
-		if (!ctx.ToggleHDR(ctx.displays.at(ctx.primaryIdx)))
+		if (!ToggleHDR(ctx.displays.at(ctx.primaryIdx)))
 			ctx.ExitSet();
 		return EXIT_SUCCESS;
 	}
@@ -164,12 +213,12 @@ int main(int argc, char* argv[])
 		return EXIT_FAILURE;
 	}
 
-	int displayIdx, displayNum = -1;
+	int displayIdx;
 	const std::string wantHdrState = argv[2];
 
 	try
 	{
-		displayNum = std::stoi(argv[1]); // Human readable display number
+		const int displayNum = std::stoi(argv[1]); // Human readable display number
 		displayIdx = displayNum - 1; // Index is zero based
 	}
 	catch (const std::exception&)
@@ -189,7 +238,7 @@ int main(int argc, char* argv[])
 	else if (wantHdrState == "1")
 		success = cissikatt::SetHDR(ctx.displays[displayIdx], true);
 	else if (wantHdrState == "t")
-		success = ctx.ToggleHDR(ctx.displays[displayIdx]);
+		success = ToggleHDR(ctx.displays[displayIdx]);
 	else
 		ctx.ExitState();
 
