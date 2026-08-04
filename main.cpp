@@ -5,15 +5,21 @@
 // To compile
 // > winget install -e --id Microsoft.VisualStudio.BuildTools
 // > msbuild -maxCpuCount -noLogo /p:Configuration=Release
-// or
-// > cl /EHsc /utf-8 main.cpp /link /out:hdr-cmd.exe
 //
-// Just for fun
+// or
+//
+// > rc.exe hdr-cmd.rc
+// > cl /EHsc /utf-8 /O1 /MT main.cpp hdr-cmd.res /link /OPT:REF /OPT:ICF /out:hdr-cmd.exe
+//
+// To use with a shortcut and a shortcut key perhaps
+// > cl /EHsc /utf-8 /O1 /MT main.cpp hdr-cmd.res /link /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /out:hdr-on.exe
+// > cl /EHsc /utf-8 /O1 /MT main.cpp hdr-cmd.res /link /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /out:hdr-off.exe
+// > cl /EHsc /utf-8 /O1 /MT main.cpp hdr-cmd.res /link /OPT:REF /OPT:ICF /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /out:hdr-toggle.exe
+// 
 // > winget install -e --id Xmake-io.Xmake
 // > xmake f -m minsizerel -a x64
 // > xmake
 //
-// Crime against humanity
 // >winget install -e --id Kitware.CMake
 // > cmake -B build -A x64
 // > cmake --build build --config MinSizeRel --parallel
