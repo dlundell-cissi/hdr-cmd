@@ -1,0 +1,22 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cmake -B build -A x64
+      - run: cmake --build build --config MinSizeRel --parallel
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hdr-cmd-x64
+          path: build/MinSizeRel/*.exe
+          if-no-files-found: error
