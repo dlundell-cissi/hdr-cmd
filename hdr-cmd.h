@@ -143,7 +143,7 @@ inline std::vector<ActiveDisplay> GetActiveDisplays()
 				}
 			}
 			std::sort(result.begin(), result.end(), CompareDisplaysByGdiName);
-			
+
 			// Populate HDR capability for each display
 			for (auto& display : result)
 				display.isHdrCapable = IsDisplayHdrCapable(display);
@@ -174,19 +174,17 @@ inline std::wstring GetDisplayName(const ActiveDisplay& display)
 }
 
 // HDR status for the display
-inline bool GetHDRStatus(const ActiveDisplay& display)
+inline bool GetHDRStatus(const ActiveDisplay& d)
 {
-	DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 getColorInfo2 = {};
-	getColorInfo2.header.type = static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2);
-	getColorInfo2.header.size = sizeof(getColorInfo2);
-	getColorInfo2.header.adapterId = display.adapterId;
-	getColorInfo2.header.id = display.targetId;
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 i2 = {};
+    i2.header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2, sizeof(i2), d.adapterId, d.targetId };
+    if (DisplayConfigGetDeviceInfo(&i2.header) == ERROR_SUCCESS)
+        return i2.activeColorMode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR;
 
-	if (DisplayConfigGetDeviceInfo(&getColorInfo2.header) == ERROR_SUCCESS)
-	{
-		return getColorInfo2.activeColorMode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR;
-	}
-	return false;
+    // Before 24H2: "advanced color" == HDR (no ACM on SDR displays yet)
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO i1 = {};
+    i1.header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, sizeof(i1), d.adapterId, d.targetId };
+    return DisplayConfigGetDeviceInfo(&i1.header) == ERROR_SUCCESS && i1.advancedColorEnabled;
 }
 
 // Enable or disable HDR for the display
