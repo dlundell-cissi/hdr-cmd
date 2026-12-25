@@ -6,7 +6,8 @@
 #endif
 
 // Require NTDDI_WIN11_GA — HDR structs are gated behind that in wingdi.h
-// even though the APIs themselves work on Windows 10 1803+ (build 17134).
+// even though the program runs on Windows 10 1803+ (build 17134). The newer calls
+// fail before 24H2, so each one falls back to its older counterpart.
 // Note: _WIN32_WINNT stays at WIN10; Win11 distinction is via NTDDI_VERSION only.
 #define WINVER _WIN32_WINNT_WIN10
 #define _WIN32_WINNT _WIN32_WINNT_WIN10
@@ -92,6 +93,26 @@ inline int GetPrimaryDisplayIndex(const std::vector<ActiveDisplay>& displays)
 	}
 	return -1; // Bug, solar flare, cat
 }
+
+// Before 24H2: the older colour query, which the *_2 query and SET_HDR_STATE replaced.
+// Returns false if the query fails.
+inline bool GetLegacyColorInfo(const ActiveDisplay& display, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO& info)
+{
+	info = {};
+	info.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+	info.header.size = sizeof(info);
+	info.header.adapterId = display.adapterId;
+	info.header.id = display.targetId;
+	return DisplayConfigGetDeviceInfo(&info.header) == ERROR_SUCCESS;
+}
+
+// Before 24H2: "advanced color" is HDR, except on 22H2/23H2 where it can also be
+// Auto Color Management (ACM) on an SDR display. wideColorEnforced is set in that case.
+inline bool IsLegacyHdrCapable(const DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO& info)
+{
+	return info.advancedColorSupported && !info.wideColorEnforced;
+}
+
 	// Query if a display is HDR capable (ACM-säkrad via V2-strukturen)
 	inline bool IsDisplayHdrCapable(const ActiveDisplay& display)
 {
@@ -108,7 +129,9 @@ inline int GetPrimaryDisplayIndex(const std::vector<ActiveDisplay>& displays)
 		return colorInfo.highDynamicRangeSupported == 1;
 	}
 
-	return false;
+	// Before 24H2
+	DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO legacyInfo;
+	return GetLegacyColorInfo(display, legacyInfo) && IsLegacyHdrCapable(legacyInfo);
 }
 
 // Like EnumDisplayDevices (\\.\DISPLAY1, \\.\DISPLAY2 etc.)
@@ -143,7 +166,7 @@ inline std::vector<ActiveDisplay> GetActiveDisplays()
 				}
 			}
 			std::sort(result.begin(), result.end(), CompareDisplaysByGdiName);
-			
+
 			// Populate HDR capability for each display
 			for (auto& display : result)
 				display.isHdrCapable = IsDisplayHdrCapable(display);
@@ -174,19 +197,16 @@ inline std::wstring GetDisplayName(const ActiveDisplay& display)
 }
 
 // HDR status for the display
-inline bool GetHDRStatus(const ActiveDisplay& display)
+inline bool GetHDRStatus(const ActiveDisplay& d)
 {
-	DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 getColorInfo2 = {};
-	getColorInfo2.header.type = static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2);
-	getColorInfo2.header.size = sizeof(getColorInfo2);
-	getColorInfo2.header.adapterId = display.adapterId;
-	getColorInfo2.header.id = display.targetId;
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 i2 = {};
+    i2.header = { DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2, sizeof(i2), d.adapterId, d.targetId };
+    if (DisplayConfigGetDeviceInfo(&i2.header) == ERROR_SUCCESS)
+        return i2.activeColorMode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR;
 
-	if (DisplayConfigGetDeviceInfo(&getColorInfo2.header) == ERROR_SUCCESS)
-	{
-		return getColorInfo2.activeColorMode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR;
-	}
-	return false;
+    // Before 24H2
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO i1;
+    return GetLegacyColorInfo(d, i1) && IsLegacyHdrCapable(i1) && i1.advancedColorEnabled;
 }
 
 // Enable or disable HDR for the display
@@ -199,7 +219,32 @@ inline bool SetHDR(const ActiveDisplay& display, bool enabled)
 	setHdrState.header.id = display.targetId;
 	setHdrState.enableHdr = enabled ? TRUE : FALSE;
 
-	return DisplayConfigSetDeviceInfo(&setHdrState.header) == ERROR_SUCCESS;
+	if (DisplayConfigSetDeviceInfo(&setHdrState.header) == ERROR_SUCCESS)
+		return true;
+
+	// If the 24H2 query works, the failure above was real. The older call could
+	// switch ACM instead of HDR there, so don't try it.
+	DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 colorInfo = {};
+	colorInfo.header.type = static_cast<DISPLAYCONFIG_DEVICE_INFO_TYPE>(DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2);
+	colorInfo.header.size = sizeof(colorInfo);
+	colorInfo.header.adapterId = display.adapterId;
+	colorInfo.header.id = display.targetId;
+	if (DisplayConfigGetDeviceInfo(&colorInfo.header) == ERROR_SUCCESS)
+		return false;
+
+	// Before 24H2
+	DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO legacyInfo;
+	if (!GetLegacyColorInfo(display, legacyInfo) || !IsLegacyHdrCapable(legacyInfo))
+		return false;
+
+	DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE setColorState = {};
+	setColorState.header.type = DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE;
+	setColorState.header.size = sizeof(setColorState);
+	setColorState.header.adapterId = display.adapterId;
+	setColorState.header.id = display.targetId;
+	setColorState.enableAdvancedColor = enabled ? TRUE : FALSE;
+
+	return DisplayConfigSetDeviceInfo(&setColorState.header) == ERROR_SUCCESS;
 }
 
 } // namespace cissikatt
